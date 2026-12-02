@@ -39,7 +39,7 @@ The strict compilation gate first checks every source read-only. Warnings pass. 
 | 3.4 | lower_snake_case variables/labels; function casing warning | A teacher-approved function spelling can be justified. |
 | 3.5 | Type-prefix warning only when the prefix matches the declared type | Ordinary names do not require type-encoding assertions. |
 | 3.6 | PascalCase types/tags | No word-meaning check. |
-| 3.7 | Forbidden I/O/l identifiers, I/O macros and concrete ambiguous glyph runs | No general name-readability inference. |
+| 3.7 | Forbidden I/O/l identifiers, I/O macros and ambiguous whole name components | Embedded runs and the common IO abbreviation do not trigger review. |
 | 4.1 | Record layout, separate fields and object declarations; C++ field prefixes | Constructors/operators retain language-imposed forms. |
 | 4.2 | Enum layout and value ordering | Single-member enum form remains legal. |
 | 4.3 | Pointer-star layout | Multiplication is an expression, not a declarator. |
@@ -73,7 +73,7 @@ The strict compilation gate first checks every source read-only. Warnings pass. 
 | 4.7.8 | Prohibited pointer/index/member forms | — |
 | 4.7.9 | Provably redundant parentheses | Uncertain overloaded-operator grouping stays manual. |
 | 5.1 | Numeric literals other than 0, 1, 2 and -1 require named constants | No inference about -1 as an error sentinel. |
-| 5.2 | Integer enum/const/define policy; number-word enum-name warning | const/define values 2 and -1 are exempt; enum meaning is not assessed. |
+| 5.2 | Integer const error; integer define review; number-word enum-name warning | Noninteger const/macros are allowed; 2/-1 remain exempt; enum meaning is not assessed. |
 | 5.3 | Known standard/local include delimiters | Unknown installed header ownership stays manual. |
 | 5.4 | No automatic intent finding | Whether output is a result or diagnostic is manual. |
 | 5.5 | Provable diagnostic newline violation | Unknown/split/character-stream output does not cause a blanket warning. |

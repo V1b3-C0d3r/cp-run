@@ -115,6 +115,61 @@ class InteractiveReviewTest(unittest.TestCase):
         self.assertEqual(status, 0)
         self.assertTrue(any(item['decision'] == 'deny' for item in report['findings']))
 
+    def test_repeated_accept_explains_pending_warning_without_reprinting_list(self):
+        status, report = self.run_review('int state;\nint main(void){return 0;}',
+                                         ['a\n', 'a all\n', 'd all\n'])
+        self.assertEqual(status, 0)
+        self.assertEqual(self.output.getvalue().count('mutable global state'), 1)
+        self.assertEqual(self.output.getvalue().count('Not resolved'), 2)
+        self.assertEqual(report['findings'][0]['decision'], 'deny')
+
+    def test_accepting_warning_after_edit_advances_to_remaining_warning(self):
+        def fix():
+            self.source.write_text(self.source.read_text().replace('int first;\n', ''))
+            return 'a\n'
+        status, report = self.run_review('int first;\nint second;\nint main(void){return 0;}',
+                                         [fix, 'j all explained\n'])
+        self.assertEqual(status, 0, self.output.getvalue())
+        self.assertEqual([item['decision'] for item in report['findings']], ['fixed', 'justified'])
+
+    def test_compiler_errors_have_a_separate_final_block(self):
+        style = engine.FormatFinding(self.source, 1, 1, '3.4', 'error', 'identifier violation')
+        compiler = engine.FormatFinding(self.source, 1, 1, 'GCC', 'error', 'compiler failure')
+        with mock.patch.object(engine.sys, 'stderr', self.output):
+            engine.format_print_findings([compiler, style])
+        output = self.output.getvalue()
+        self.assertLess(output.index('identifier violation'), output.index('COMPILER / TOOL ERRORS'))
+        self.assertLess(output.index('COMPILER / TOOL ERRORS'), output.index('compiler failure'))
+
+    def test_edit_during_warning_review_returns_to_error_phase(self):
+        def edit():
+            self.source.write_text(self.source.read_text().replace('state', 'BadName'))
+            return 'a\n'
+        status, report = self.run_review('int state;\nint main(void){return 0;}', [edit, 'd\n'])
+        self.assertEqual(status, 1)
+        self.assertEqual([item['phase'] for item in report['initial']], ['review', 'errors'])
+        self.assertEqual(report['state'], 'stopped')
+
+    def test_accept_records_a_repaired_read_only_header_finding_as_fixed(self):
+        header = self.case.root / 'module.h'
+        header.write_text('int BadName;\n')
+        self.source.write_text('int main(void) { return 0; }\n')
+        finding = engine.FormatFinding(header, 1, 1, '3.4', 'error', 'identifier violation')
+        source_bytes = self.source.read_bytes()
+        jobs = [(self.source.resolve(), source_bytes, source_bytes)]
+        config = dict(protected=[str(self.source)], format_mode='school', prettier='format',
+                      review=True, review_report=str(self.report))
+        def fix():
+            header.write_text('int value;\n')
+            return 'a\n'
+        with mock.patch.object(engine, 'format_collect', side_effect=[
+                 engine.FormatResult([finding], jobs=jobs, inputs=[str(header)]),
+                 engine.FormatResult([], jobs=jobs, inputs=[str(header)])]), \
+             mock.patch.object(engine.sys, 'stdin', InputTerminal([fix])), \
+             mock.patch.object(engine.sys, 'stderr', self.output):
+            self.assertEqual(engine.execute_format_review(config), 0)
+        self.assertEqual(json.loads(self.report.read_text())['findings'][0]['decision'], 'fixed')
+
     def test_justified_all_empty_persists_distinct_error_and_warning_exceptions(self):
         code = 'int state;\nint main(void){int BadName=0;return BadName;}'
         status, report = self.run_review(code, ['j all\n', 'j all\n'])

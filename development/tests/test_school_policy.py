@@ -118,7 +118,7 @@ class SchoolPolicyTest(unittest.TestCase):
         self.assertFalse(self.has_rule(self.check(
             'enum { STATUS = 2 }; int main(void) { return STATUS; }'), '5.1'))
         self.assertTrue(self.has_rule(self.check(
-            '#define STATUS 3\nint main(void) { return STATUS; }'), '5.2', 'error'))
+            '#define STATUS 3\nint main(void) { return STATUS; }'), '5.2', 'warning'))
         self.assertFalse(self.has_rule(self.check(
             'int main(void) { const char *text = ""; return text[0]; }'), '5.2'))
 

@@ -186,7 +186,7 @@ def school_analyze(config):
             if checked.returncode:
                 syntax = None if warning_failure else school_syntax_gate(argv, flags)
                 if syntax is not None and syntax.returncode:
-                    raise CheckSetupError(str(source) + ': school: syntax prevents safe publication:\n' +
+                    raise CheckSetupError(str(source) + ': school: syntax prevents safe publication:\n\nCOMPILER ERRORS\n---------------\n' +
                                           syntax.stderr.replace(str(path), str(source)))
                 issues.append(FormatFinding(source, 1, 1, 'GCC', 'error', 'fix compiler diagnostics:\n' +
                               checked.stderr.replace(str(path), str(source))))

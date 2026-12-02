@@ -202,3 +202,11 @@ A private copy of 234 C++ files completed two-pass qualification without timeout
 All 25 repeats were idempotent. Measurements include CLI startup and GNU verification; they are not execution limits. Persistent preparation improves edited-code latency, with an initial preparation cost. The sample runner pins its script, copies inputs and never executes submitted programs. GNU PCH experiments were rejected because preparation cost outweighed the benefit.
 
 Focused cache, compiler, frontend, naming/resource and closure regressions passed. Final extracted-archive and platform CI results are recorded with the [1.5.2 release](https://github.com/V1b3-C0d3r/cp-run/releases/tag/v1.5.2). Local installation preserves every configuration value and saves a complete rollback script plus a settings export outside Git; factory defaults stay clang and personal defaults stay local.
+
+## 1.5.3 — Constant forms and warning review
+
+Integer object-like defines are advisory rule 5.2 findings, not errors. Parsed expansion types distinguish numeric integer constants from floating/string values; unused definitions use conservative literal evidence. Long double is not classified as integer just because its spelling contains long. Named macro constants do not produce duplicate magic-literal errors at their uses; expression macros containing calls retain literal checks. Existing 2/-1 exceptions and canonical compiler flags remain unchanged.
+
+Warning evidence uses complete ambiguous name components, excluding the common IO abbreviation. Accept still requires a source fix; unchanged findings receive a concise notice rather than a repeated list. Removing one of two identical findings no longer assigns its review record to the surviving declaration. Compiler/tool errors have a separate final console block. Structured JSON findings retain their schema.
+
+The local script was updated first with all settings preserved and a complete rollback copy, as requested. Focused constant and review regressions cover the pasted failure modes, strict compilation with advisory macros, and returning from warning review to the error phase. Final archive and CI results accompany the [1.5.3 release](https://github.com/V1b3-C0d3r/cp-run/releases/tag/v1.5.3).

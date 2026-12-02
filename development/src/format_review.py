@@ -210,6 +210,17 @@ def format_collect(config):
     return result
 
 
+def format_print_findings(findings):
+    compiler = [item for item in findings if item.rule in ('GCC', 'frontend', 'backend')]
+    for item in findings:
+        if item not in compiler:
+            print(item, file=sys.stderr)
+    if compiler:
+        print('\nCOMPILER / TOOL ERRORS\n----------------------', file=sys.stderr)
+        for item in compiler:
+            print(item, file=sys.stderr)
+
+
 def execute_format_review(config, report=None):
     """Resolve errors first; only then expose and process review warnings."""
     if config.get('review') and config.get('prettier') == 'check':
@@ -220,8 +231,9 @@ def execute_format_review(config, report=None):
     result, snapshots = None, format_snapshot(config)
     active, seen_phases = [], set()
 
-    def refresh():
+    def refresh(display=True):
         nonlocal result, snapshots, active
+        previous_phase = report.phase
         before = snapshots
         try:
             result = format_collect(config)
@@ -233,12 +245,23 @@ def execute_format_review(config, report=None):
         config.setdefault('review_related', set()).update(item.source for item in result.findings if Path(item.source).is_file())
         report.protected = [*config.get('protected', []), *result.inputs]
         snapshots = format_snapshot(config)
+        analyzed = {str(source) for source, _, _ in result.jobs}
+        deleted = {source: {line + 1 for tag, start, stop, _, _ in
+                            difflib.SequenceMatcher(None, before[source].splitlines(),
+                                                    snapshots[source].splitlines(), autojunk=False).get_opcodes()
+                            if tag == 'delete' for line in range(start, stop)}
+                   for source in analyzed if source in before and source in snapshots}
         for record in report.records:
             source = record['file']
             if source in before and source in snapshots:
+                # A removed line must not steal an identical finding from the
+                # next declaration when both map to the same new line number.
+                if record['decision'] == 'pending' and record['line'] in deleted.get(source, set()):
+                    record['decision'] = 'fixed'
                 record['line'] = format_map_line(before[source], snapshots[source], record['line'])
         phase = 'errors' if result.errors else 'review'
-        visible = result.errors if result.errors else result.warnings
+        visible = sorted(result.errors if result.errors else result.warnings,
+                         key=lambda item: item.rule in ('GCC', 'frontend', 'backend'))
         active = []
         reused = set()
         for finding in visible:
@@ -266,8 +289,8 @@ def execute_format_review(config, report=None):
         if phase not in seen_phases:
             report.initial.append(dict(phase=phase, findings=[item.record() for item in visible]))
             seen_phases.add(phase)
-        for finding in visible:
-            print(finding, file=sys.stderr)
+        if display or phase != previous_phase:
+            format_print_findings(visible)
         report.state = 'errors' if result.errors else 'review'
         report.write()
 
@@ -289,6 +312,7 @@ def execute_format_review(config, report=None):
         if not config.get('review'):
             report.state = 'errors' if result.errors else 'complete'
             return int(bool(result.errors))
+        last_prompt_record = None
         while True:
             pending = [(item, record) for item, record in active if record['decision'] == 'pending']
             if not pending:
@@ -298,6 +322,9 @@ def execute_format_review(config, report=None):
                 annotate(pending, 'auto')
                 snapshots = format_snapshot(config)
             finding, record = pending[0]
+            if last_prompt_record is not None and record['id'] != last_prompt_record:
+                format_print_findings([finding])
+            last_prompt_record = record['id']
             print('{}> '.format('error' if result.errors else 'review'), end='', file=sys.stderr, flush=True)
             entered = sys.stdin.readline()
             if not entered:
@@ -372,7 +399,12 @@ def execute_format_review(config, report=None):
             if command == 'accept':
                 for _, entry in selected:
                     entry['reviewer_comment'] = text
-            refresh()
+            previous_phase = report.phase
+            refresh(display=command != 'accept')
+            if command != 'accept' or report.phase != previous_phase:
+                last_prompt_record = None  # The refreshed list already supplies context.
+            if command == 'accept' and any(entry['decision'] == 'pending' for _, entry in selected):
+                print('Not resolved; edit the code before accepting.', file=sys.stderr)
     except KeyboardInterrupt:
         report.state = 'interrupted'
         return 130
@@ -397,8 +429,7 @@ def execute_strict_format(config):
     report.initial = [dict(phase=report.phase, findings=[item.record() for item in visible])]
     report.records = [dict(item.record(), decision='pending' if result.errors else 'not-reviewed',
                            reviewer_comment='', comments=[]) for item in visible]
-    for item in result.errors:
-        print(item, file=sys.stderr)
+    format_print_findings(result.errors)
     report.write()
     return int(bool(result.errors))
 

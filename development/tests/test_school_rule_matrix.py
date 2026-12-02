@@ -32,7 +32,7 @@ ERRORS = {
               'int main(void) { int value = 0; if (value > 0 && !value) { return 1; } return 0; }'),
     '5.1': ('int main(void) { return 3; }',
             'enum { STATUS = 2 }; int main(void) { return STATUS; }'),
-    '5.2': ('#define STATUS 3\nint main(void) { return STATUS; }',
+    '5.2': ('const int STATUS = 3;\nint main(void) { return STATUS; }',
             'enum { STATUS = 2 }; int main(void) { return STATUS; }'),
     '5.3': ('#include "stdio.h"\nint main(void) { return 0; }',
             '#include <stdio.h>\nint main(void) { return 0; }'),

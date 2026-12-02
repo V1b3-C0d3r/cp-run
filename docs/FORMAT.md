@@ -37,7 +37,19 @@ Start `format --review` in a terminal. Errors are listed first; warnings stay hi
 
 Long forms and `accept-all`, `deny-all`, `justified-all` also work. Optional reviewer text is saved in the report. `j all` applies the same text to every selected finding. Empty text produces a compact marker without an empty colon.
 
-`a` never assumes a fix succeeded. An unchanged finding stays open. If an edit introduces an error during warning review, errors take priority again.
+`a` never assumes a fix succeeded. An unchanged finding stays open with a short notice; the full list is not repeated. If an edit introduces an error during warning review, errors take priority again.
+
+Compiler and tool failures appear in a separate final **COMPILER / TOOL ERRORS** block. They still require a real fix; style justifications cannot hide them.
+
+### Constants
+
+| Declaration | School result |
+| --- | --- |
+| Integer `#define` | Review warning: prefer enum |
+| Integer `const` | Error: use enum |
+| Noninteger constant through `const` or `#define` | Allowed, including global floating constants |
+
+The existing `2` and `-1` exceptions remain. Macro types come from parsed expansions where available; unused definitions need clear literal evidence. Strings and floating expressions are not mistaken for integers. A named constant's value does not also trigger a magic-literal error at each use.
 
 ### Comments and temporary notes
 

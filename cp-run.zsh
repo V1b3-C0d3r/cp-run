@@ -8,7 +8,7 @@
 emulate -LR zsh
 setopt NO_UNSET PIPE_FAIL EXTENDED_GLOB
 unsetopt ALIASES
-typeset -r PROGRAM=cp-run VERSION=1.5.2
+typeset -r PROGRAM=cp-run VERSION=1.5.3
 typeset -r SCRIPT_PATH=${0:A} # Settings follow the real script when invoked through a symlink.
 
 # CP_RUN_SETTINGS_BEGIN
@@ -4297,6 +4297,17 @@ def format_collect(config):
     return result
 
 
+def format_print_findings(findings):
+    compiler = [item for item in findings if item.rule in ('GCC', 'frontend', 'backend')]
+    for item in findings:
+        if item not in compiler:
+            print(item, file=sys.stderr)
+    if compiler:
+        print('\nCOMPILER / TOOL ERRORS\n----------------------', file=sys.stderr)
+        for item in compiler:
+            print(item, file=sys.stderr)
+
+
 def execute_format_review(config, report=None):
     """Resolve errors first; only then expose and process review warnings."""
     if config.get('review') and config.get('prettier') == 'check':
@@ -4307,8 +4318,9 @@ def execute_format_review(config, report=None):
     result, snapshots = None, format_snapshot(config)
     active, seen_phases = [], set()
 
-    def refresh():
+    def refresh(display=True):
         nonlocal result, snapshots, active
+        previous_phase = report.phase
         before = snapshots
         try:
             result = format_collect(config)
@@ -4320,12 +4332,23 @@ def execute_format_review(config, report=None):
         config.setdefault('review_related', set()).update(item.source for item in result.findings if Path(item.source).is_file())
         report.protected = [*config.get('protected', []), *result.inputs]
         snapshots = format_snapshot(config)
+        analyzed = {str(source) for source, _, _ in result.jobs}
+        deleted = {source: {line + 1 for tag, start, stop, _, _ in
+                            difflib.SequenceMatcher(None, before[source].splitlines(),
+                                                    snapshots[source].splitlines(), autojunk=False).get_opcodes()
+                            if tag == 'delete' for line in range(start, stop)}
+                   for source in analyzed if source in before and source in snapshots}
         for record in report.records:
             source = record['file']
             if source in before and source in snapshots:
+                # A removed line must not steal an identical finding from the
+                # next declaration when both map to the same new line number.
+                if record['decision'] == 'pending' and record['line'] in deleted.get(source, set()):
+                    record['decision'] = 'fixed'
                 record['line'] = format_map_line(before[source], snapshots[source], record['line'])
         phase = 'errors' if result.errors else 'review'
-        visible = result.errors if result.errors else result.warnings
+        visible = sorted(result.errors if result.errors else result.warnings,
+                         key=lambda item: item.rule in ('GCC', 'frontend', 'backend'))
         active = []
         reused = set()
         for finding in visible:
@@ -4353,8 +4376,8 @@ def execute_format_review(config, report=None):
         if phase not in seen_phases:
             report.initial.append(dict(phase=phase, findings=[item.record() for item in visible]))
             seen_phases.add(phase)
-        for finding in visible:
-            print(finding, file=sys.stderr)
+        if display or phase != previous_phase:
+            format_print_findings(visible)
         report.state = 'errors' if result.errors else 'review'
         report.write()
 
@@ -4376,6 +4399,7 @@ def execute_format_review(config, report=None):
         if not config.get('review'):
             report.state = 'errors' if result.errors else 'complete'
             return int(bool(result.errors))
+        last_prompt_record = None
         while True:
             pending = [(item, record) for item, record in active if record['decision'] == 'pending']
             if not pending:
@@ -4385,6 +4409,9 @@ def execute_format_review(config, report=None):
                 annotate(pending, 'auto')
                 snapshots = format_snapshot(config)
             finding, record = pending[0]
+            if last_prompt_record is not None and record['id'] != last_prompt_record:
+                format_print_findings([finding])
+            last_prompt_record = record['id']
             print('{}> '.format('error' if result.errors else 'review'), end='', file=sys.stderr, flush=True)
             entered = sys.stdin.readline()
             if not entered:
@@ -4459,7 +4486,12 @@ def execute_format_review(config, report=None):
             if command == 'accept':
                 for _, entry in selected:
                     entry['reviewer_comment'] = text
-            refresh()
+            previous_phase = report.phase
+            refresh(display=command != 'accept')
+            if command != 'accept' or report.phase != previous_phase:
+                last_prompt_record = None  # The refreshed list already supplies context.
+            if command == 'accept' and any(entry['decision'] == 'pending' for _, entry in selected):
+                print('Not resolved; edit the code before accepting.', file=sys.stderr)
     except KeyboardInterrupt:
         report.state = 'interrupted'
         return 130
@@ -4484,8 +4516,7 @@ def execute_strict_format(config):
     report.initial = [dict(phase=report.phase, findings=[item.record() for item in visible])]
     report.records = [dict(item.record(), decision='pending' if result.errors else 'not-reviewed',
                            reviewer_comment='', comments=[]) for item in visible]
-    for item in result.errors:
-        print(item, file=sys.stderr)
+    format_print_findings(result.errors)
     report.write()
     return int(bool(result.errors))
 
@@ -4523,7 +4554,7 @@ def format_clang_analyze(config):
 
 # Source: format_cache.py
 """Bounded result cache; unchanged source, tools and dependencies are mandatory."""
-SCHOOL_ENGINE_ID = '3b2dc83da3dd5e07c692b0a1e9362d9ce372e34056e0cb4ff1c2ee02a5f6bbb6'
+SCHOOL_ENGINE_ID = '9a2dda7c6ae50f42d6560ac29d72f18608d635989555c79d86045520778199f7'
 
 
 def format_file_identity(value):
@@ -5219,7 +5250,7 @@ def school_analyze(config):
             if checked.returncode:
                 syntax = None if warning_failure else school_syntax_gate(argv, flags)
                 if syntax is not None and syntax.returncode:
-                    raise CheckSetupError(str(source) + ': school: syntax prevents safe publication:\n' +
+                    raise CheckSetupError(str(source) + ': school: syntax prevents safe publication:\n\nCOMPILER ERRORS\n---------------\n' +
                                           syntax.stderr.replace(str(path), str(source)))
                 issues.append(FormatFinding(source, 1, 1, 'GCC', 'error', 'fix compiler diagnostics:\n' +
                               checked.stderr.replace(str(path), str(source))))
@@ -5780,12 +5811,68 @@ def school_policy_nodes(tree):
     yield from school_nodes(tree)
 
 
+def school_integer_type(typ):
+    words = re.sub(r'\b(?:const|volatile|restrict)\b', '', typ).split()
+    return bool(words) and all(word in {'signed', 'unsigned', 'char', 'short', 'int', 'long',
+                                        'bool', '_Bool', '__int128', 'wchar_t', 'char16_t', 'char32_t'}
+                               for word in words)
+
+
+def school_object_macros(text, tree):
+    """Use expansion types when available; unused expressions need literal evidence."""
+    data, inferred, seen = text.encode('utf-8'), {}, set()
+    identifier = re.compile(rb'[A-Za-z_]\w*')
+    for node in school_nodes(tree):
+        if not node.get('valueCategory') or node.get('kind') == 'ImplicitCastExpr':
+            continue
+        span = node.get('range', {})
+        begin = span.get('begin', {}).get('expansionLoc', {})
+        end = span.get('end', {}).get('expansionLoc', {})
+        offset = begin.get('offset')
+        if offset is None or offset != end.get('offset') or offset in seen or begin.get('includedFrom'):
+            continue
+        name = identifier.match(data, offset)
+        if name is None:
+            continue
+        seen.add(offset)
+        typ = node.get('type', {})
+        inferred.setdefault(name[0].decode('ascii'), set()).add(
+            (school_constant_expression(node), school_unwrap(node).get('kind') != 'CharacterLiteral' and
+             school_integer_type(typ.get('desugaredQualType', typ.get('qualType', '')))))
+    definitions = []
+    for start, stop in school_directive_spans(text):
+        directive = text[start:stop].replace('\\\n', '').replace('\\\r\n', '')
+        match = re.match(r'\s*#\s*define\s+([A-Za-z_]\w*)(.*)', directive, re.S)
+        if match is None or match[2].startswith('('):
+            continue  # Function-like macros have their own policy.
+        value = match[2].strip()
+        tokens = [token for token, _ in school_tokens(value)]
+        number = re.compile(r'(?:0[xX][\da-fA-F]+|0[bB][01]+|\d+)[uUlL]*')
+        literal_integer = bool(tokens) and any(number.fullmatch(token) for token in tokens) and all(
+            number.fullmatch(token) or token in ('(', ')', '+', '-', '*', '/', '%', '~', '&', '|', '^', '<<', '>>')
+            for token in tokens)
+        observations = inferred.get(match[1])
+        integer = observations == {(True, True)} if observations else literal_integer
+        constant_tokens = {'(', ')', '+', '-', '*', '/', '%', '~', '&', '|', '^', '<<', '>>',
+                           'signed', 'unsigned', 'char', 'short', 'int', 'long', 'float', 'double', 'const', 'sizeof'}
+        literal_constant = bool(tokens) and all(token in constant_tokens or token[0].isdigit()
+                                                or token[0] in ('"', "'") or token.startswith('.') and len(token) > 1
+                                                for token in tokens)
+        constant = all(value[0] for value in observations) if observations else literal_constant
+        exception = re.fullmatch(r'[()\s]*(-\s*1|2)[uUlL]*[()\s]*', value)
+        definitions.append(dict(name=match[1], start=len(text[:start].encode('utf-8')),
+                                stop=len(text[:stop].encode('utf-8')), line=text[:start].count('\n') + 1,
+                                integer=integer and not exception, constant=constant))
+    return definitions
+
+
 class SchoolPolicy:
     def __init__(self, source, text, tree, cpp=None):
         self.source, self.text, self.tree = source, text, tree
         self.data = text.encode('utf-8')
         self.cpp = source.suffix not in ('.c', '.h') if cpp is None else cpp
         self.code = school_mask(text)
+        self.object_macros = school_object_macros(text, tree)
         self.findings = []
         self.reviews = {}
         self.justifications = {}
@@ -5982,7 +6069,7 @@ class SchoolPolicy:
                           node, review=teacher_exception)
             if name in ('l', 'I', 'O'):
                 self.emit('3.7', 'rename visually ambiguous identifier ' + name, node)
-            elif re.search(r'[IlO0]{2,}', name):
+            elif any(part != 'IO' and re.fullmatch(r'[IlO0]{2,}', part) for part in name.split('_')):
                 self.emit('3.7', 'verify visual readability of ' + name, node, review=True)
         if kind in ('VarDecl', 'ParmVarDecl', 'FieldDecl') and name not in ('argc', 'argv') and name:
             prefix = re.match(r'^(p|ptr|i|int|str|dbl|double)_', name)
@@ -5997,7 +6084,7 @@ class SchoolPolicy:
             self.emit('4.1', 'remove the m_ prefix or trailing underscore from this class field.', node)
         if kind == 'VarDecl':
             local = any(p.get('kind') in ('FunctionDecl', 'CXXMethodDecl', 'LambdaExpr') for p in ancestors)
-            if constant and re.search(r'\b(char|short|int|long|bool)\b', typ) and school_integer(next(reversed(node.get('inner', [])), {}), self.constants) not in (-1, 2):
+            if constant and school_integer_type(typ) and school_integer(next(reversed(node.get('inner', [])), {}), self.constants) not in (-1, 2):
                 self.emit('5.2', 'define integer constants with enum, not const.', node)
             if not local and node.get('storageClass') != 'extern' and not constant:
                 self.emit('5.14', 'mutable global state: consider passing this value as a parameter.', node, review=True)
@@ -6198,7 +6285,10 @@ class SchoolPolicy:
                           node, review=True)
                 return
             generated_in_header = bool(spelling.get('includedFrom'))
-            constant_context = generated_in_header or any(n.get('kind') == 'EnumConstantDecl' or
+            named_macro = ('offset' in spelling and not spelling.get('includedFrom') and
+                           any(item['constant'] and item['start'] <= spelling['offset'] < item['stop']
+                               for item in self.object_macros))
+            constant_context = generated_in_header or named_macro or any(n.get('kind') == 'EnumConstantDecl' or
                 n.get('kind') == 'VarDecl' and 'const' in n.get('type', {}).get('qualType', '') and
                 '*' not in n.get('type', {}).get('qualType', '') for n in ancestors)
             if not constant_context and str(node.get('value')) not in ('0', '1', '2'):
@@ -6483,15 +6573,13 @@ class SchoolPolicy:
                     r'(?:\b(?:if|for|while|printf|return)\b.*[;{}]|\w+\s*=[^=].*;)', comment):
                 self.emit('5.12', 'remove commented-out debugging code or explain why this is documentation.',
                           line=self.text[:match.start()].count('\n') + 1, review=True)
+        for definition in self.object_macros:
+            if definition['integer']:
+                self.emit('5.2', 'prefer enum for this integer #define.', line=definition['line'], review=True)
         for number, line in enumerate(self.code.splitlines(), 1):
             name = re.match(r'\s*#\s*define\s+([A-Za-z_]\w*)', line)
             if name and name[1] in ('I', 'O'):
                 self.emit('3.7', 'rename visually ambiguous constant ' + name[1], line=number)
-            macro = re.match(r'\s*#\s*define\s+\w+\s+(.+)', line)
-            integer_macro = macro and re.search(r'\b(?:0[xX][\da-fA-F]+|\d+)[uUlL]*\b', macro[1]) and not re.search(r'\d\.\d|\d[eEpP][+-]?\d', macro[1])
-            exception = macro and re.fullmatch(r'[()\s]*(-\s*1|2)[uUlL]*[()\s]*', macro[1])
-            if integer_macro and not exception:
-                self.emit('5.2', 'replace integer #define with enum.', line=number)
             if re.match(r'\s*#\s*define\s+\w+\(', line):
                 self.emit('4.5.1', 'review function-like macros separately; prefer a typed function.',
                           line=number, review=True)
@@ -6523,7 +6611,8 @@ def school_constant_expression(node):
     if kind == 'UnaryExprOrTypeTraitExpr':
         return not any(n.get('kind') == 'DeclRefExpr' and n.get('referencedDecl', {}).get('kind') != 'EnumConstantDecl'
                        for n in school_nodes(node))
-    if kind in ('UnaryOperator', 'BinaryOperator', 'CStyleCastExpr', 'InitListExpr'):
+    if kind in ('UnaryOperator', 'BinaryOperator', 'CStyleCastExpr', 'CXXStaticCastExpr',
+                'CXXFunctionalCastExpr', 'InitListExpr'):
         if node.get('opcode') in ('=', '+=', '-=', '++', '--', ','):
             return False
         return all(school_constant_expression(child) for child in node.get('inner', []))

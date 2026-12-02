@@ -101,3 +101,17 @@ class FormatTerminalTest(unittest.TestCase):
         self.assertNotIn('/* school-warning ', text)
         checked = self.case.invoke('--school', self.source, '--check')
         self.assertEqual(checked.returncode, 0, checked.stderr)
+
+    def test_integer_macro_warning_accept_then_justify_in_real_terminal(self):
+        self.source.write_text('#define LIMIT 3\nint main(void) { return LIMIT > 0 ? 0 : 1; }\n')
+        report = self.case.root / 'macro-review.json'
+        self.start(['format', '--school', self.source, '--review', '--report', report])
+        self.until(b'review> ')
+        self.assertNotIn(b'error> ', self.received)
+        os.write(self.master, b'a\n')
+        self.until(b'Not resolved; edit the code before accepting.')
+        self.until(b'review> ')
+        os.write(self.master, b'j all\n')
+        self.assertEqual(self.process.wait(timeout=20), 0)
+        self.assertIn('school-justified 5.2', self.source.read_text())
+        self.assertEqual(json.loads(report.read_text())['state'], 'complete')

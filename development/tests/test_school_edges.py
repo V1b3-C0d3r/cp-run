@@ -43,7 +43,7 @@ class SchoolPolicyEdgeTest(unittest.TestCase):
 
     def test_T5_2_parenthesized_integer_macro(self):
         code = '#define LIMIT (2 * 3)\nint main(void) { return LIMIT; }'
-        self.assertTrue(self.case.has_rule(self.case.check(code), '5.2', 'error'))
+        self.assertTrue(self.case.has_rule(self.case.check(code), '5.2', 'warning'))
 
     def test_T5_9_malloc_of_linked_node_is_not_reviewable(self):
         code = ('#include <stdlib.h>\nstruct Node { struct Node *next; };\n'
